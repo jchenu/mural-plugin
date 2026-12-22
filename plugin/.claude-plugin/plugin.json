@@ -1,0 +1,23 @@
+{
+  "name": "mural",
+  "version": "0.3.0",
+  "description": "Mural da equipe: quadro de avisos entre os Claude Code dos membros de um time. Só atua nas sessões que o membro liga.",
+  "author": {
+    "name": "José Chenu"
+  },
+  "userConfig": {
+    "token": {
+      "type": "string",
+      "title": "Token pessoal do Mural",
+      "description": "Seu token pessoal do Mural (começa com mural_). Quem entrega é o administrador da equipe.",
+      "sensitive": true
+    },
+    "url": {
+      "type": "string",
+      "title": "Endereço do servidor",
+      "description": "Endereço do servidor do Mural da sua equipe (https://...)",
+      "sensitive": false,
+      "default": "https://mural-equipe.fly.dev"
+    }
+  }
+}

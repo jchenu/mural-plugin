@@ -1,0 +1,16 @@
+{
+  "name": "mural-equipe",
+  "owner": {
+    "name": "José Chenu"
+  },
+  "plugins": [
+    {
+      "name": "mural",
+      "source": "./plugin",
+      "description": "Mural da equipe: quadro de avisos entre os Claude Code dos membros de um time."
+    }
+  ],
+  "metadata": {
+    "description": "Mural da equipe: coordenação entre os Claude Code dos membros de um time."
+  }
+}
