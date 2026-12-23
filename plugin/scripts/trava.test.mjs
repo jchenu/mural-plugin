@@ -130,11 +130,15 @@ test("o Claude não liga a sessão sozinho: Bash e Write contra a trava são neg
     evento(FORA, "Bash", { command: `node /x/plugin/scripts/sessao.mjs compartilhar ${FORA}` }),
     evento(FORA, "Bash", { command: `echo '{"modo":"compartilhada"}' > ${pastaDeDados()}/sessoes/${FORA}.json` }),
     evento(FORA, "Write", { file_path: `${pastaDeDados()}/sessoes/${FORA}.json`, content: "{}" }),
-    evento(FORA, "Edit", { file_path: "/x/plugin/scripts/estado.mjs", old_string: "a", new_string: "b" }),
+    evento(FORA, "Edit", { file_path: path.join(AQUI, "estado.mjs"), old_string: "a", new_string: "b" }),
+    evento(FORA, "Write", { file_path: "/Users/x/.claude/plugins/cache/mural-equipe/mural/0.3.1/scripts/sessao.mjs", content: "x" }),
+    evento(FORA, "Bash", { command: "node /outra/copia/scripts/estado.mjs" }),
   ];
   for (const e of negados) assert.equal(decidir(e)?.hookSpecificOutput.permissionDecision, "deny", JSON.stringify(e.tool_input));
   assert.equal(decidir(evento(FORA, "Bash", { command: "npm test" })), null);
   assert.equal(decidir(evento(FORA, "Write", { file_path: "/projeto/src/a.ts", content: "x" })), null);
+  // Os fontes do Mural em outra pasta (quem desenvolve o plugin) não são a cópia instalada.
+  assert.equal(decidir(evento(FORA, "Edit", { file_path: "/outra/pasta/plugin/scripts/estado.mjs", old_string: "a", new_string: "b" })), null);
   assert.equal(decidir(evento(FORA, "Read", { file_path: "/qualquer" })), null);
 });
 

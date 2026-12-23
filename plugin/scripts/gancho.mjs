@@ -12,6 +12,7 @@ import { emitirPasse, gastarPedidoDeEntrada, modoDaSessao, pastaDeDados } from "
 export const PREFIXO_DAS_FERRAMENTAS = "mcp__plugin_mural_mural__";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
+const RAIZ_INSTALADA = path.resolve(AQUI, "..");
 
 // Em modo só consulta passa apenas o que está declarado como não publicador; o desconhecido é negado.
 function ferramentasQueNaoPublicam() {
@@ -55,12 +56,16 @@ export function decidir(evento) {
     return null;
   }
 
-  if (ferramenta === "Bash" || ferramenta === "Write" || ferramenta === "Edit" || ferramenta === "NotebookEdit") {
-    const texto = JSON.stringify(evento.tool_input ?? {});
-    const alvos = ["scripts/sessao.mjs", "scripts/estado.mjs", pastaDeDados(), "plugins/data/mural", ".config/mural-equipe"];
-    if (alvos.some((alvo) => texto.includes(alvo))) {
-      return negar("O estado do Mural só muda por comando digitado pelo membro (/mural:compartilhar, /mural:consultar, /mural:parar, /mural:entrar).");
-    }
+  const MOTIVO = "O estado do Mural só muda por comando digitado pelo membro (/mural:compartilhar, /mural:consultar, /mural:parar, /mural:entrar).";
+  // Onde ficam o estado da trava, o token e a cópia instalada do plugin.
+  const guardados = [RAIZ_INSTALADA, pastaDeDados(), "plugins/data/mural", "plugins/cache/mural-equipe", ".config/mural-equipe"];
+  const texto = JSON.stringify(evento.tool_input ?? {});
+  if (ferramenta === "Bash") {
+    // Num comando, qualquer menção aos scripts da trava é negada, esteja a cópia onde estiver.
+    if ([...guardados, "scripts/sessao.mjs", "scripts/estado.mjs"].some((alvo) => texto.includes(alvo))) return negar(MOTIVO);
+  } else if (ferramenta === "Write" || ferramenta === "Edit" || ferramenta === "NotebookEdit") {
+    // Em arquivo, só os lugares guardados: quem desenvolve o Mural edita os fontes em outra pasta.
+    if (guardados.some((alvo) => texto.includes(alvo))) return negar(MOTIVO);
   }
   return null;
 }

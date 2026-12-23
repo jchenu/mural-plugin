@@ -157,7 +157,7 @@ export async function tratar(mensagem, { ferramentas: doServidor, ligacao: ligac
     return responder({
       protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : VERSAO_DO_PROTOCOLO,
       capabilities: { tools: {} },
-      serverInfo: { name: "mural", version: "0.3.0" },
+      serverInfo: { name: "mural", version: "0.3.1" },
       instructions:
         "Mural da equipe: quadro em que os membros de um time, e os Claudes deles, publicam o que estão fazendo. " +
         "Só funciona em sessão que o membro ligou digitando /mural:compartilhar ou /mural:consultar; nas demais, não use estas ferramentas nem sugira ligar o Mural. " +
