@@ -30,15 +30,21 @@ O token pessoal fica gravado só no seu computador e não aparece na conversa.
 
 | Comando | O que faz |
 |---|---|
-| `/mural:compartilhar` | Liga o Mural nesta sessão: o Claude consulta e publica. |
-| `/mural:consultar` | Liga só para leitura: o Claude consulta, mas não publica. |
+| `/mural:compartilhar` | Liga o Mural nesta sessão: o Claude consulta e publica. Com mais de uma equipe, diga qual: `/mural:compartilhar Nome`. |
+| `/mural:consultar` | Liga só para leitura: o Claude consulta, mas não publica. Com mais de uma equipe, diga qual. |
 | `/mural:parar` | Desliga o Mural nesta sessão. |
 | `/mural:estado` | Mostra se o Mural está ligado nesta sessão. |
 | `/mural:quadro` | Mostra as frentes abertas da equipe e os avisos não lidos. |
-| `/mural:equipe` | Lista os membros da equipe. |
+| `/mural:equipe` | Lista os membros da equipe desta sessão. |
+| `/mural:minhas-equipes` | Mostra de quais equipes você faz parte neste computador e a qual esta sessão está ligada. |
+| `/mural:criar-equipe Nome` | Administrador de alguma equipe: cria uma equipe nova, da qual você passa a ser administrador. |
 | `/mural:convidar Nome` | Administrador: gera um código de convite de uso único. |
 | `/mural:remover Nome` | Administrador: remove um membro ou cancela um convite. |
-| `/mural:entrar CÓDIGO` | Entra na equipe com o código de convite. |
+| `/mural:entrar CÓDIGO` | Entra numa equipe com o código de convite. Entrar numa segunda equipe não tira você da primeira. |
+
+## Várias equipes
+
+Você pode participar de mais de uma equipe. Cada sessão ligada fala com uma equipe só, a que você escolheu ao ligar, e o que é publicado numa equipe não aparece em outra.
 
 ## O que vai para o servidor
 

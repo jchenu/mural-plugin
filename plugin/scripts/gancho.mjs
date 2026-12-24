@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { emitirPasse, gastarPedidoDeEntrada, modoDaSessao, pastaDeDados } from "./estado.mjs";
+import { emitirPasse, gastarPedidoDeCriacao, gastarPedidoDeEntrada, modoDaSessao, pastaDeDados } from "./estado.mjs";
 
 export const PREFIXO_DAS_FERRAMENTAS = "mcp__plugin_mural_mural__";
 
@@ -39,7 +39,15 @@ export function decidir(evento) {
       if (!gastarPedidoDeEntrada(evento.session_id)) {
         return negar("Entrar na equipe só acontece quando o membro digita /mural:entrar seguido do código de convite. Não tente de novo nem contorne.");
       }
-      emitirPasse(nome, evento.tool_input, evento.tool_use_id);
+      emitirPasse(nome, evento.tool_input, evento.tool_use_id, evento.session_id);
+      return null;
+    }
+    // Criar equipe grava um token novo: mesma regra, só logo após o comando do membro.
+    if (nome === "criar_equipe") {
+      if (!gastarPedidoDeCriacao(evento.session_id)) {
+        return negar("Criar uma equipe só acontece quando o membro digita /mural:criar-equipe seguido do nome. Não tente de novo nem contorne.");
+      }
+      emitirPasse(nome, evento.tool_input, evento.tool_use_id, evento.session_id);
       return null;
     }
     const modo = modoDaSessao(evento.session_id);
@@ -52,11 +60,11 @@ export function decidir(evento) {
     if (modo === "consulta" && !ferramentasQueNaoPublicam().has(nome)) {
       return negar("Esta sessão está em modo só consulta: lê o Mural, mas não publica. Para publicar, o membro digita /mural:compartilhar.");
     }
-    emitirPasse(nome, evento.tool_input, evento.tool_use_id);
+    emitirPasse(nome, evento.tool_input, evento.tool_use_id, evento.session_id);
     return null;
   }
 
-  const MOTIVO = "O estado do Mural só muda por comando digitado pelo membro (/mural:compartilhar, /mural:consultar, /mural:parar, /mural:entrar).";
+  const MOTIVO = "O estado do Mural só muda por comando digitado pelo membro (/mural:compartilhar, /mural:consultar, /mural:parar, /mural:entrar, /mural:criar-equipe).";
   // Onde ficam o estado da trava, o token e a cópia instalada do plugin.
   const guardados = [RAIZ_INSTALADA, pastaDeDados(), "plugins/data/mural", "plugins/cache/mural-equipe", ".config/mural-equipe"];
   const texto = JSON.stringify(evento.tool_input ?? {});

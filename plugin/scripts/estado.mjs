@@ -24,22 +24,48 @@ function arquivoDaSessao(id) {
   return path.join(pastaDeDados(), "sessoes", `${id}.json`);
 }
 
-/** Modo da sessão, ou null quando o membro não a ligou (o padrão de toda sessão). */
-export function modoDaSessao(id) {
+/** O que está anotado sobre a sessão ligada, ou null quando o membro não a ligou. */
+export function lerSessao(id) {
   if (!idValido(id)) return null;
   try {
     const dados = JSON.parse(readFileSync(arquivoDaSessao(id), "utf8"));
-    return MODOS.includes(dados.modo) ? dados.modo : null;
+    return MODOS.includes(dados.modo) ? dados : null;
   } catch {
     return null;
   }
 }
 
-export function ligarSessao(id, modo) {
+/** Modo da sessão, ou null quando o membro não a ligou (o padrão de toda sessão). */
+export function modoDaSessao(id) {
+  return lerSessao(id)?.modo ?? null;
+}
+
+function gravarSessao(id, dados) {
+  mkdirSync(path.dirname(arquivoDaSessao(id)), { recursive: true, mode: 0o700 });
+  writeFileSync(arquivoDaSessao(id), JSON.stringify(dados), { mode: 0o600 });
+}
+
+/** Liga a sessão a UMA equipe. `equipe` é o nome dela; sem nome, vale a equipe padrão do membro. */
+export function ligarSessao(id, modo, equipe) {
   if (!idValido(id)) throw new Error("Identificador de sessão inválido");
   if (!MODOS.includes(modo)) throw new Error("Modo inválido");
-  mkdirSync(path.dirname(arquivoDaSessao(id)), { recursive: true, mode: 0o700 });
-  writeFileSync(arquivoDaSessao(id), JSON.stringify({ modo, desde: new Date().toISOString() }), { mode: 0o600 });
+  const anterior = lerSessao(id) ?? {};
+  const nova = typeof equipe === "string" && equipe.trim() ? equipe.trim() : null;
+  // Trocar de modo na mesma equipe não apaga o que a sessão anotou; trocar de equipe apaga.
+  const base = (anterior.equipe ?? null) === nova ? anterior : {};
+  gravarSessao(id, { ...base, modo, equipe: nova, desde: new Date().toISOString() });
+}
+
+/**
+ * Anota algo na sessão ligada (frentes que ela publicou, hora do último resumo). Nunca liga uma
+ * sessão: se o membro não a ligou, não faz nada e devolve false.
+ */
+export function anotarNaSessao(id, mudar) {
+  const atual = lerSessao(id);
+  if (!atual) return false;
+  const novo = mudar({ ...atual }) ?? atual;
+  gravarSessao(id, { ...novo, modo: atual.modo, equipe: atual.equipe ?? null, desde: atual.desde });
+  return true;
 }
 
 export function desligarSessao(id) {
@@ -86,16 +112,20 @@ function limparPassesVencidos(agora) {
 }
 
 /** Escrito pelo gancho quando a sessão está ligada: libera uma chamada, por um minuto. */
-export function emitirPasse(ferramenta, argumentos, idDaChamada) {
+export function emitirPasse(ferramenta, argumentos, idDaChamada, sessao) {
   const agora = Date.now();
   mkdirSync(pastaDosPasses(), { recursive: true, mode: 0o700 });
   limparPassesVencidos(agora);
   const sufixo = createHash("sha256").update(String(idDaChamada ?? agora)).digest("hex").slice(0, 16);
-  writeFileSync(path.join(pastaDosPasses(), `${resumoDaChamada(ferramenta, argumentos)}.${sufixo}`), "", { mode: 0o600 });
+  // O passe leva a sessão que o gerou: é por ela que a ponte sabe a qual equipe a chamada pertence.
+  writeFileSync(path.join(pastaDosPasses(), `${resumoDaChamada(ferramenta, argumentos)}.${sufixo}`), idValido(sessao) ? sessao : "", { mode: 0o600 });
 }
 
-/** Gasto pela ponte: devolve true uma única vez por passe válido. Sem passe, a chamada não sai. */
-export function gastarPasse(ferramenta, argumentos) {
+/**
+ * Gasto pela ponte, uma única vez por passe válido: devolve { sessao } (a sessão que gerou o passe,
+ * ou "" se desconhecida), ou null. Sem passe, a chamada não sai.
+ */
+export function gastarPasseDaSessao(ferramenta, argumentos) {
   const agora = Date.now();
   const prefixo = resumoDaChamada(ferramenta, argumentos) + ".";
   for (const nome of listarPasses()) {
@@ -103,32 +133,40 @@ export function gastarPasse(ferramenta, argumentos) {
     const arquivo = path.join(pastaDosPasses(), nome);
     try {
       const valido = agora - statSync(arquivo).mtimeMs <= VALIDADE_DO_PASSE_MS;
+      const sessao = readFileSync(arquivo, "utf8").trim();
       rmSync(arquivo);
-      if (valido) return true;
+      if (valido) return { sessao: idValido(sessao) ? sessao : "" };
     } catch {
       // outra chamada gastou este passe primeiro; tenta o próximo
     }
   }
-  return false;
+  return null;
+}
+
+export function gastarPasse(ferramenta, argumentos) {
+  return gastarPasseDaSessao(ferramenta, argumentos) !== null;
 }
 
 // Pedido de entrada na equipe: nasce quando o membro digita /mural:entrar e libera UMA chamada
 // de entrar_na_equipe nesta sessão, por poucos minutos. Sem ele, ninguém troca o token do membro.
 export const VALIDADE_DO_PEDIDO_DE_ENTRADA_MS = 5 * 60_000;
 
-function arquivoDoPedidoDeEntrada(id) {
-  return path.join(pastaDeDados(), "entradas", id);
+// Criar uma equipe também muda os tokens do membro, então segue a mesma regra: só depois do comando.
+const PASTA_DO_PEDIDO = { entrada: "entradas", criacao: "criacoes" };
+
+function arquivoDoPedido(tipo, id) {
+  return path.join(pastaDeDados(), PASTA_DO_PEDIDO[tipo], id);
 }
 
-export function pedirEntrada(id) {
+function pedir(tipo, id) {
   if (!idValido(id)) throw new Error("Identificador de sessão inválido");
-  mkdirSync(path.dirname(arquivoDoPedidoDeEntrada(id)), { recursive: true, mode: 0o700 });
-  writeFileSync(arquivoDoPedidoDeEntrada(id), "", { mode: 0o600 });
+  mkdirSync(path.dirname(arquivoDoPedido(tipo, id)), { recursive: true, mode: 0o700 });
+  writeFileSync(arquivoDoPedido(tipo, id), "", { mode: 0o600 });
 }
 
-export function gastarPedidoDeEntrada(id) {
+function gastarPedido(tipo, id) {
   if (!idValido(id)) return false;
-  const arquivo = arquivoDoPedidoDeEntrada(id);
+  const arquivo = arquivoDoPedido(tipo, id);
   try {
     const valido = Date.now() - statSync(arquivo).mtimeMs <= VALIDADE_DO_PEDIDO_DE_ENTRADA_MS;
     rmSync(arquivo);
@@ -137,3 +175,8 @@ export function gastarPedidoDeEntrada(id) {
     return false;
   }
 }
+
+export const pedirEntrada = (id) => pedir("entrada", id);
+export const gastarPedidoDeEntrada = (id) => gastarPedido("entrada", id);
+export const pedirCriacao = (id) => pedir("criacao", id);
+export const gastarPedidoDeCriacao = (id) => gastarPedido("criacao", id);
