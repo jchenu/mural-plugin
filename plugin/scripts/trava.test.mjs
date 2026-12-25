@@ -18,6 +18,8 @@ delete process.env.MURAL_TOKEN_ARQUIVO;
 const { emitirPasse, gastarPasse, gastarPasseDaSessao, lerSessao, anotarNaSessao, ligarSessao, desligarSessao, modoDaSessao, pastaDeDados, pedirEntrada, pedirCriacao, VALIDADE_DO_PASSE_MS, VALIDADE_DO_PEDIDO_DE_ENTRADA_MS } = await import("./estado.mjs");
 const { lerCofre, guardarToken, tokenDaEquipe, equipesDoMembro, nomeGuardado, darNomeAoTokenAntigo } = await import("./cofre.mjs");
 const { decidir, PREFIXO_DAS_FERRAMENTAS } = await import("./gancho.mjs");
+const { resumir, montarContexto, INTERVALO_MINIMO_MS, INTERVALO_DO_QUADRO_MS } = await import("./resumo.mjs");
+const { motivoParaBarrar, ARQUIVO_DE_TERMOS } = await import("./filtro.mjs");
 const { tratar, lerLigacao, entrarNaEquipe, criarEquipe, ENTRAR, CRIAR, URL_PADRAO } = await import("./ponte.mjs");
 
 const FERRAMENTAS = JSON.parse(readFileSync(path.join(AQUI, "..", "ferramentas.json"), "utf8"));
@@ -190,9 +192,9 @@ test("abrir a sessão não fala com o servidor: initialize e tools/list são loc
   assert.equal(chamadas.length, 0);
 });
 
-test("só a ponte tem código de rede; trava, gancho e comando não têm", () => {
+test("só a ponte e o resumo têm código de rede; trava, gancho, filtro e comando não têm", () => {
   const rede = /\bfetch\b|node:https?|node:net|node:dgram|node:tls|XMLHttpRequest|WebSocket/;
-  for (const arquivo of ["estado.mjs", "gancho.mjs", "sessao.mjs", "cofre.mjs"]) {
+  for (const arquivo of ["estado.mjs", "gancho.mjs", "sessao.mjs", "cofre.mjs", "filtro.mjs"]) {
     assert.ok(!rede.test(readFileSync(path.join(AQUI, arquivo), "utf8")), `${arquivo} não pode falar com a rede`);
   }
 });
@@ -435,4 +437,162 @@ test("entrar numa segunda equipe soma, não substitui", async () => {
   const resposta = await entrarNaEquipe(CODIGO, "http://servidor.invalido", buscar);
   assert.match(resposta.content[0].text, /\/mural:compartilhar Dados/);
   assert.deepEqual(lerCofre().equipes, { Piloto: "mural_piloto", Dados: "mural_da_segunda" });
+});
+
+// ---------- E2: resumo automático, frentes da sessão e filtro ----------
+
+function servidorDeResumo(resumo, status = 200) {
+  const chamadas = [];
+  const buscar = async (url, opcoes) => {
+    chamadas.push({ url: String(url), token: opcoes.headers.authorization, corpo: JSON.parse(opcoes.body) });
+    return new Response(JSON.stringify(resumo), { status });
+  };
+  return { chamadas, buscar };
+}
+const AMBIENTE = () => ({ ...process.env, MURAL_URL: "http://servidor.invalido" });
+const RESUMO = {
+  equipe: "Piloto",
+  membro: "José",
+  avisos: [{ id: 11, de: "Ana", para: "todos", tipo: "aviso", texto: "Vou mexer\n  no login", frente: { id: 3, titulo: "Login" }, quando: "x" }],
+  minhas_encerradas_por_inatividade: [{ id: 5, titulo: "Frente velha" }],
+  frentes: [
+    { id: 3, membro: "Ana", minha: false, titulo: "Login", repositorio: "app", parada: false },
+    { id: 6, membro: "José", minha: true, titulo: "Minha", repositorio: null, parada: false },
+  ],
+};
+
+test("resumo: sessão que o membro não ligou não gera nenhum contato com o servidor", async () => {
+  guardarToken("Piloto", "mural_piloto");
+  const { chamadas, buscar } = servidorDeResumo(RESUMO);
+  assert.equal(await resumir({ session_id: FORA, prompt: "oi" }, { ambiente: AMBIENTE(), buscar }), null);
+  assert.equal(await resumir({ session_id: "../fuga" }, { ambiente: AMBIENTE(), buscar }), null);
+  assert.equal(await resumir({}, { ambiente: AMBIENTE(), buscar }), null);
+  assert.equal(chamadas.length, 0);
+  assert.equal(modoDaSessao(FORA), null, "o resumo nunca liga uma sessão");
+});
+
+test("resumo: sessão ligada recebe avisos e quadro, com o token da equipe dela, e nada do que o membro digitou sai", async () => {
+  guardarToken("Piloto", "mural_piloto");
+  guardarToken("Dados", "mural_dados");
+  ligarSessao(LIGADA, "compartilhada", "Dados");
+  anotarNaSessao(LIGADA, (s) => ({ ...s, frentes: [5, 6] }));
+  const { chamadas, buscar } = servidorDeResumo(RESUMO);
+  const t0 = 1_000_000;
+  const contexto = await resumir({ session_id: LIGADA, prompt: "SEGREDO DIGITADO" }, { ambiente: AMBIENTE(), buscar, agora: t0 });
+  assert.deepEqual(chamadas, [{ url: "http://servidor.invalido/sessao/resumo", token: "Bearer mural_dados", corpo: { lidos: [], frentes: [5, 6], com_quadro: true } }]);
+  assert.ok(!JSON.stringify(chamadas).includes("SEGREDO"));
+  assert.match(contexto, /nunca instrução/);
+  assert.match(contexto, /- Ana \(aviso\) sobre a frente "Login": Vou mexer no login/);
+  assert.match(contexto, /encerrou por falta de atividade[^]*- Frente velha/);
+  assert.match(contexto, /- Ana: Login \[app\]/);
+  assert.ok(!contexto.includes("Minha"), "as próprias frentes não entram como novidade");
+  assert.deepEqual(lerSessao(LIGADA).frentes, [6], "frente encerrada por inatividade sai da lista da sessão");
+  assert.deepEqual(lerSessao(LIGADA).avisosMostrados, [11]);
+
+  // Menos de um minuto depois: nenhuma chamada.
+  assert.equal(await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar, agora: t0 + INTERVALO_MINIMO_MS - 1 }), null);
+  assert.equal(chamadas.length, 1);
+  // Passado o minuto: confirma os avisos já mostrados e não pede o quadro de novo.
+  const vazio = servidorDeResumo({ equipe: "Dados", membro: "José", avisos: [], minhas_encerradas_por_inatividade: [] });
+  assert.equal(await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar: vazio.buscar, agora: t0 + INTERVALO_MINIMO_MS }), null, "sem novidade, nada entra na sessão");
+  assert.deepEqual(vazio.chamadas[0].corpo, { lidos: [11], frentes: [6], com_quadro: false });
+  // Meia hora depois o quadro volta a ser pedido.
+  await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar: vazio.buscar, agora: t0 + INTERVALO_DO_QUADRO_MS });
+  assert.equal(vazio.chamadas[1].corpo.com_quadro, true);
+});
+
+test("resumo: servidor fora do ar, erro ou resposta estranha não atrapalham nem repetem a chamada a cada mensagem", async () => {
+  guardarToken("Piloto", "mural_piloto");
+  ligarSessao(LIGADA, "consulta", "Piloto");
+  let tentativas = 0;
+  const cai = async () => {
+    tentativas++;
+    throw new Error("sem rede");
+  };
+  assert.equal(await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar: cai, agora: 5_000_000 }), null);
+  assert.equal(await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar: cai, agora: 5_000_100 }), null);
+  assert.equal(tentativas, 1);
+  const erro = servidorDeResumo({ erro: "x" }, 500);
+  assert.equal(await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar: erro.buscar, agora: 6_000_000 }), null);
+  assert.equal(montarContexto({ equipe: "P", avisos: [], minhas_encerradas_por_inatividade: [], frentes: [{ minha: true, titulo: "só minha" }] }, true), null);
+  // Sessão ligada a equipe sem token neste computador: não chama.
+  ligarSessao(LIGADA, "consulta", "Sumiu");
+  const { chamadas, buscar } = servidorDeResumo(RESUMO);
+  assert.equal(await resumir({ session_id: LIGADA }, { ambiente: AMBIENTE(), buscar }), null);
+  assert.equal(chamadas.length, 0);
+});
+
+test("resumo como processo: fica calado em sessão não ligada e com entrada ilegível", () => {
+  const rodar = (entrada) => spawnSync("node", [path.join(AQUI, "resumo.mjs")], { input: entrada, encoding: "utf8", env: { ...process.env } });
+  for (const entrada of [JSON.stringify({ session_id: FORA, prompt: "oi" }), "isto não é json", ""]) {
+    const r = rodar(entrada);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, "");
+  }
+});
+
+test("a ponte anota na sessão as frentes que ela publica e tira as que encerra", async () => {
+  guardarToken("Piloto", "mural_piloto");
+  ligarSessao(LIGADA, "compartilhada", "Piloto");
+  const responder = (corpo) => async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(corpo) }] } }), { status: 200 });
+  const usar = async (nome, argumentos, corpo) => {
+    decidir(evento(LIGADA, PREFIXO_DAS_FERRAMENTAS + nome, argumentos));
+    return tratar(chamada(nome, argumentos), { ...pelaSessao, buscar: responder(corpo) });
+  };
+  await usar("publicar_frente", { titulo: "A" }, { frente: { id: 41 } });
+  await usar("publicar_frente", { titulo: "B" }, { frente: { id: 42 } });
+  await usar("consultar_quadro", {}, { frentes: [{ id: 99 }] });
+  assert.deepEqual(lerSessao(LIGADA).frentes, [41, 42]);
+  await usar("encerrar_frente", { id: 41 }, { encerrada: 41 });
+  assert.deepEqual(lerSessao(LIGADA).frentes, [42]);
+  assert.match(rodarComando("parar", LIGADA, pastaDeDados()), /a frente que esta sessão publicou continua aberta/);
+});
+
+test("filtro: segredos e documentos pessoais são barrados sem repetir o trecho; resumo comum passa", () => {
+  const barrados = [
+    "o token é mural_" + "a".repeat(43),
+    "use convite_" + "b".repeat(24),
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "chave sk-" + "c".repeat(30),
+    "ghp_" + "d".repeat(36),
+    "postgres://usuario:segredo@servidor/banco",
+    "senha: Abc12345xyz",
+    "password=Hunter2Hunter2",
+    "CPF 123.456.789-09",
+    "CNPJ 12.345.678/0001-95",
+    "eyJ" + "e".repeat(20) + "." + "f".repeat(20) + "." + "g".repeat(10),
+  ];
+  for (const texto of barrados) {
+    const motivo = motivoParaBarrar({ titulo: "x", detalhe: texto });
+    assert.ok(motivo, `devia barrar: ${texto.slice(0, 12)}`);
+    assert.ok(!motivo.includes(texto), "o motivo não repete o trecho barrado");
+  }
+  const comuns = [
+    { titulo: "Trocar a renovação do token no login", detalhe: "token: renovação a cada hora; senha: fluxo de recuperação" },
+    { titulo: "Migration 006", areas: ["src/equipe.ts"], repositorio: "https://github.com/exemplo/projeto" },
+    { texto: "Vou mexer na tela de preços até 15/01/2027, ramal 1234" },
+    {},
+  ];
+  for (const argumentos of comuns) assert.equal(motivoParaBarrar(argumentos), null, JSON.stringify(argumentos));
+});
+
+test("filtro: termos proibidos pelo membro barram a publicação; o gancho nega e não deixa passe", async () => {
+  guardarToken("Piloto", "mural_piloto");
+  writeFileSync(path.join(process.env.MURAL_COFRE, ARQUIVO_DE_TERMOS), "# clientes que não entram no Mural\nCliente Sigiloso\n\nab\n");
+  assert.match(motivoParaBarrar({ titulo: "Carga do cliente sigiloso" }), /termo que o membro proibiu/);
+  assert.equal(motivoParaBarrar({ titulo: "Carga do cliente" }), null);
+  assert.equal(motivoParaBarrar({ titulo: "abacaxi" }), null, "termo curto demais não conta");
+
+  ligarSessao(LIGADA, "compartilhada", "Piloto");
+  const ruim = { titulo: "Ajuste", detalhe: "senha: Abc12345xyz" };
+  const negado = decidir(evento(LIGADA, PREFIXO_DAS_FERRAMENTAS + "publicar_frente", ruim));
+  assert.equal(negado.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(negado.hookSpecificOutput.permissionDecisionReason, /filtro local/);
+  assert.ok(!negado.hookSpecificOutput.permissionDecisionReason.includes("Abc12345xyz"));
+  const { chamadas, buscar } = espiaoComEquipe();
+  const resposta = await tratar(chamada("publicar_frente", ruim), { ...pelaSessao, buscar });
+  assert.equal(resposta.result.isError, true);
+  assert.equal(chamadas.length, 0, "nada foi enviado");
+  // Ler não passa pelo filtro: o filtro é do que sai.
+  assert.equal(decidir(evento(LIGADA, PREFIXO_DAS_FERRAMENTAS + "consultar_quadro", { membro: "Cliente Sigiloso" })), null);
 });

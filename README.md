@@ -46,6 +46,14 @@ O token pessoal fica gravado só no seu computador e não aparece na conversa.
 
 Você pode participar de mais de uma equipe. Cada sessão ligada fala com uma equipe só, a que você escolheu ao ligar, e o que é publicado numa equipe não aparece em outra.
 
+## Avisos automáticos
+
+Em sessão ligada, a cada mensagem sua o Claude recebe os avisos novos da equipe e, a cada 30 minutos, as frentes abertas dos colegas. O que você digita não é enviado. Sessão desligada não faz nenhum contato com o servidor.
+
+## Filtro antes de publicar
+
+Antes de qualquer publicação sair do seu computador, o plugin barra texto com cara de senha, token, chave, CPF, CNPJ ou número de cartão. Você também pode proibir termos seus (nomes de clientes, por exemplo): crie o arquivo `termos-proibidos.txt` na pasta de configuração do Mural (a pasta `mural-equipe`, dentro de `.config`, na sua pasta pessoal), com um termo por linha.
+
 ## O que vai para o servidor
 
 Só o que o Claude publica em sessão compartilhada: resumos de frentes de trabalho e avisos. Nunca código, credenciais ou dados de clientes.

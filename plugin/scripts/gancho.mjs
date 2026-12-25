@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { emitirPasse, gastarPedidoDeCriacao, gastarPedidoDeEntrada, modoDaSessao, pastaDeDados } from "./estado.mjs";
 
+import { motivoParaBarrar } from "./filtro.mjs";
+
 export const PREFIXO_DAS_FERRAMENTAS = "mcp__plugin_mural_mural__";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
@@ -57,8 +59,18 @@ export function decidir(evento) {
           "Não tente de novo nem contorne: só o membro liga o Mural, digitando /mural:compartilhar ou /mural:consultar.",
       );
     }
-    if (modo === "consulta" && !ferramentasQueNaoPublicam().has(nome)) {
+    const publica = !ferramentasQueNaoPublicam().has(nome);
+    if (modo === "consulta" && publica) {
       return negar("Esta sessão está em modo só consulta: lê o Mural, mas não publica. Para publicar, o membro digita /mural:compartilhar.");
+    }
+    if (publica) {
+      const motivo = motivoParaBarrar(evento.tool_input);
+      if (motivo) {
+        return negar(
+          `Publicação barrada pelo filtro local do Mural: ${motivo}. Nada foi enviado. ` +
+            "Reescreva como um resumo curto do trabalho, sem esse conteúdo, e avise o membro de que a primeira versão foi barrada.",
+        );
+      }
     }
     emitirPasse(nome, evento.tool_input, evento.tool_use_id, evento.session_id);
     return null;

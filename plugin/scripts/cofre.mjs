@@ -13,6 +13,11 @@ function pasta(ambiente) {
   return ambiente.MURAL_COFRE || path.join(homedir(), ".config", "mural-equipe");
 }
 
+/** A pasta de configuração do Mural neste computador (tokens e lista de termos proibidos). */
+export function pastaDoCofre(ambiente = process.env) {
+  return pasta(ambiente);
+}
+
 export function arquivoDoToken(ambiente = process.env) {
   return ambiente.MURAL_TOKEN_ARQUIVO || path.join(pasta(ambiente), "token");
 }

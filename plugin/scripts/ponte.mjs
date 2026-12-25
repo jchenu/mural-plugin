@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { gastarPasseDaSessao, lerSessao } from "./estado.mjs";
+import { anotarNaSessao, gastarPasseDaSessao, lerSessao } from "./estado.mjs";
 import { darNomeAoTokenAntigo, guardarToken, tokenDaEquipe } from "./cofre.mjs";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
@@ -172,6 +172,25 @@ export async function chamarServidor(nome, argumentos, ligacao, buscar = fetch, 
   }
 }
 
+/**
+ * Guarda na sessão os números das frentes que ela publicou, e tira os das que encerrou. É por
+ * essa lista que o servidor sabe que a frente segue viva enquanto a sessão trabalha.
+ */
+function anotarFrentes(sessao, nome, resultado) {
+  if (resultado?.isError || (nome !== "publicar_frente" && nome !== "encerrar_frente")) return;
+  try {
+    const corpo = JSON.parse(resultado.content?.[0]?.text ?? "");
+    const id = nome === "publicar_frente" ? corpo?.frente?.id : corpo?.encerrada;
+    if (!Number.isSafeInteger(id)) return;
+    anotarNaSessao(sessao, (s) => {
+      const outras = (Array.isArray(s.frentes) ? s.frentes : []).filter((n) => n !== id);
+      return { ...s, frentes: nome === "publicar_frente" ? [...outras, id].slice(-50) : outras };
+    });
+  } catch {
+    // resposta sem a forma esperada: a chamada já foi feita, só não há o que anotar
+  }
+}
+
 /** Trata uma mensagem JSON-RPC. Devolve a resposta, ou null para notificação. */
 export async function tratar(mensagem, { ferramentas: doServidor, ligacao: ligacaoOuLeitor, buscar = fetch, gravar }) {
   const { id, method: metodo, params } = mensagem;
@@ -182,7 +201,7 @@ export async function tratar(mensagem, { ferramentas: doServidor, ligacao: ligac
     return responder({
       protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : VERSAO_DO_PROTOCOLO,
       capabilities: { tools: {} },
-      serverInfo: { name: "mural", version: "0.4.0" },
+      serverInfo: { name: "mural", version: "0.5.0" },
       instructions:
         "Mural da equipe: quadro em que os membros de um time, e os Claudes deles, publicam o que estão fazendo. " +
         "Só funciona em sessão que o membro ligou digitando /mural:compartilhar ou /mural:consultar; nas demais, não use estas ferramentas nem sugira ligar o Mural. " +
@@ -212,7 +231,9 @@ export async function tratar(mensagem, { ferramentas: doServidor, ligacao: ligac
     if (nome === ENTRAR) return responder(await entrarNaEquipe(params?.arguments?.codigo, ligacao.url, buscar, gravar));
     if (nome === CRIAR) return responder(await criarEquipe(params?.arguments?.nome, ligacao, buscar, gravar));
     const aoSaberAEquipe = ligacao.antigo ? (nomeDaEquipe) => darNomeAoTokenAntigo(nomeDaEquipe) : undefined;
-    return responder(await chamarServidor(nome, params?.arguments, ligacao, buscar, aoSaberAEquipe));
+    const resultado = await chamarServidor(nome, params?.arguments, ligacao, buscar, aoSaberAEquipe);
+    anotarFrentes(passe.sessao, nome, resultado);
+    return responder(resultado);
   }
   return { jsonrpc: "2.0", id, error: { code: -32601, message: `Método não suportado: ${metodo}` } };
 }

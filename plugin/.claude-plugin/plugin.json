@@ -1,6 +1,6 @@
 {
   "name": "mural",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Mural da equipe: quadro de avisos entre os Claude Code dos membros de um time. Só atua nas sessões que o membro liga.",
   "author": {
     "name": "José Chenu"
